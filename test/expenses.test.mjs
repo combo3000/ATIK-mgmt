@@ -29,7 +29,8 @@ test("tool categories match the app's categories", () => {
 test("app normalizes a draft and shows it as text; OPEX counts expenses except materials", () => {
   const rt = createAppRuntime({ expenses: [
     { id: "e1", date: "2026-11-02", amount: 400, category: "ads", note: "фб" },
-    { id: "e2", date: "2026-11-03", amount: 5000, category: "materials", note: "упаковка" },
+    { id: "e2", date: "2026-11-03", amount: 5000, category: "materials", note: "наліпки" },
+    { id: "e3", date: "2026-11-04", amount: 3300, category: "packaging", note: "коробки для софіко" },
   ], opexStore: { "2026-11": { ads: 100, rent: 0, salary: 0, delivery: 0, other: 0 } } });
   const out = rt.runTool("propose_expenses", { items: list });
   const items = out.action.expenses;
@@ -39,10 +40,10 @@ test("app normalizes a draft and shows it as text; OPEX counts expenses except m
   assert.match(items[2].date, /^\d{4}-\d{2}-\d{2}$/);
   assert.ok(out.action.skipped.length === 1);
   assert.match(out.action.text, /Разом: 4 450 ₴/);
-  assert.match(out.action.text, /матеріали/);
+  assert.match(out.action.text, /наліпки\/тубуси\/палички/);
   const g = rt.runTool("get_expenses", { from: "2026-11", to: "2026-11" });
-  assert.equal(g.total, 5400);
-  assert.equal(g.opexTotal, 400);
+  assert.equal(g.total, 8700);
+  assert.equal(g.opexTotal, 3700, "packaging counts in OPEX, materials don't");
   assert.equal(g.manualOpexMonths[0].sum, 100);
   assert.ok(rt.runTool("propose_expenses", { items: [{ amount: 0 }] }).error);
 });
