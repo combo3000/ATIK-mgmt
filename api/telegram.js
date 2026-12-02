@@ -6,6 +6,7 @@
 // The bot is the same assistant as in the app: same prompt, same tools, run over a read-only copy
 // of the shared data. Proposals become buttons that open the app with the draft ready; the person
 // checks and confirms there. The bot never saves documents, never deletes, never writes to partners.
+// Expenses, new buyers and payments are written only after a person presses the confirm button here.
 import Anthropic from "@anthropic-ai/sdk";
 import { waitUntil } from "@vercel/functions";
 import { sendJson } from "./_lib/http.js";
@@ -17,6 +18,7 @@ import { reminderMessage } from "./_lib/reminders.js";
 import { saveReminder, deliverDue, kyivNow } from "./_lib/user-reminders.js";
 import { markPaid } from "./_lib/mark-paid.js";
 import { saveExpenseDraft, resolveExpenseDraft } from "./_lib/expenses.js";
+import { saveBuyerDraft, resolveBuyerDraft } from "./_lib/buyers.js";
 
 export const config = { maxDuration: 60 };
 
@@ -27,7 +29,8 @@ const SESSION_MAX = 12; // messages kept (user + assistant text only)
 export const TELEGRAM_SYSTEM = `Ти відповідаєш у Telegram. Пиши коротко: кілька речень або короткий список, без таблиць і заголовків; жирний — **так**.
 Кнопки від propose_* з'являються під твоїм повідомленням і відкривають додаток ATIK з готовою чернеткою; людина перевіряє й підтверджує там. Кнопка propose_mark_paid позначає оплату прямо тут, після натискання. Не обіцяй, що щось уже збережено чи надіслано.
 Нагадування (set_reminder) бот ставить сам і напише цій людині у вказаний час; після успіху коротко підтверди дату й час.
-Витрати (propose_expenses): бот сам покаже пронумерований список і кнопки «Зберегти» / «Скасувати» прямо тут. Не перелічуй рядки ще раз; напиши одне-два речення лише про те, що варто перевірити (неясна сума чи категорія, матеріали, які краще внести приходом на склад). Виправлення («3 — реклама», «прибери 5») — новий propose_expenses з повним виправленим списком.`;
+Витрати (propose_expenses): бот сам покаже пронумерований список і кнопки «Зберегти» / «Скасувати» прямо тут. Не перелічуй рядки ще раз; напиши одне-два речення лише про те, що варто перевірити (неясна сума чи категорія, матеріали, які краще внести приходом на склад). Виправлення («3 — реклама», «прибери 5») — новий propose_expenses з повним виправленим списком.
+Новий покупець (propose_buyer): бот сам покаже картку й кнопки «Додати» / «Скасувати» прямо тут. Не повторюй дані з картки; одним реченням скажи, чого бракує для документів (повна назва ФОП/ТОВ, ЄДРПОУ, IBAN), — це можна дописати пізніше в додатку. Виправлення — новий propose_buyer з повними даними.`;
 
 export function allowedIds() {
   return (process.env.TELEGRAM_ALLOWED_IDS || "").split(/[,\s]+/).map((s) => s.trim()).filter(Boolean);
@@ -93,6 +96,7 @@ export async function runAssistant({ history, text, content: userContent, runtim
   const texts = [];
   const actions = [];
   const drafts = [];
+  let card = null;
   for (let step = 1; step <= MAX_STEPS; step++) {
     const r = await assistantStep({ messages, today, extraSystem: TELEGRAM_SYSTEM + `\nЗараз ${kyivNow()} за Києвом.` }, client);
     const content = r.content || [];
@@ -113,6 +117,15 @@ export async function runAssistant({ history, text, content: userContent, runtim
         results.push({ type: "tool_result", tool_use_id: b.id, content: JSON.stringify({ proposed: true, lines: items.length, shown_to_user: "бот показав список і кнопки Зберегти/Скасувати", skipped: out.action.skipped || undefined }) });
         continue;
       }
+      if (out && out.action && out.action.buyer) {
+        // A new buyer is also confirmed right here: keep the draft, show the card and two buttons.
+        const id = await (deps.saveBuyerDraft || saveBuyerDraft)({ chatId, buyer: out.action.buyer, allowDuplicate: !!(b.input && b.input.allow_duplicate) });
+        card = out.action.text; // a corrected card replaces the previous one
+        for (let i = actions.length - 1; i >= 0; i--) if (/^buyx?:/.test(actions[i].callback || "")) actions.splice(i, 1);
+        actions.push({ label: "✅ Додати покупця", callback: "buy:" + id }, { label: "✖️ Скасувати", callback: "buyx:" + id });
+        results.push({ type: "tool_result", tool_use_id: b.id, content: JSON.stringify({ proposed: true, shown_to_user: "бот показав картку покупця і кнопки Додати/Скасувати", warnings: out.action.warnings && out.action.warnings.length ? out.action.warnings : undefined }) });
+        continue;
+      }
       if (out && out.action) actions.push(out.action.pay ? { label: out.action.label, callback: "pay:" + out.action.pay.doc } : { label: out.action.label, url: appLink(out.action.link) });
       results.push({ type: "tool_result", tool_use_id: b.id, content: JSON.stringify(out && out.action ? { proposed: true, button: out.action.label } : out).slice(0, 60000) });
     }
@@ -124,7 +137,12 @@ export async function runAssistant({ history, text, content: userContent, runtim
     if (onlyActions) break;
   }
   let answer = texts.length ? texts[texts.length - 1] : actions.length ? "Підготував чернетку, відкрийте кнопкою нижче." : "Не вдалося відповісти, спробуйте переформулювати.";
-  if (drafts.length) answer = (texts.length ? texts[texts.length - 1] + "\n\n" : "") + drafts[0] + "\n\nПеревірте й натисніть «Зберегти». Щоб виправити, напишіть, наприклад: «3 — реклама» або «прибери 5».";
+  if (drafts.length || card) {
+    const lead = texts.length ? texts[texts.length - 1] + "\n\n" : "";
+    const exp = drafts.length ? drafts[0] + "\n\nПеревірте й натисніть «Зберегти». Щоб виправити, напишіть, наприклад: «3 — реклама» або «прибери 5»." : "";
+    const buy = card ? card + "\n\nПеревірте й натисніть «Додати покупця». Щоб виправити, просто напишіть, що змінити." : "";
+    answer = lead + [exp, buy].filter(Boolean).join("\n\n");
+  }
   return { answer, actions };
 }
 
@@ -138,8 +156,9 @@ const HELP = `Привіт! Я асистент ATIK. Питайте про пр
 • Рахунки 233 і 224 сплачені
 • Нагадай завтра о 10 про рахунок 237
 • 1900 шопіфай, 400 реклама фб (або фото чека, скрін нотатки зі списком витрат)
+• Додай покупця: кав'ярня Зерно, Львів, під реалізацію, Оля +380… (або скрін реквізитів ФОП)
 
-Чернетки відкриваються в додатку кнопкою, зберігаєте їх там ви. Витрати я покажу списком, і вони збережуться лише після кнопки «Зберегти». /reports покаже, хто з точок уже надіслав звіт за минулий місяць. /new почне розмову спочатку, /backup надішле резервну копію бази.`;
+Чернетки відкриваються в додатку кнопкою, зберігаєте їх там ви. Витрати й нових покупців я покажу тут, і вони збережуться лише після кнопки «Зберегти» чи «Додати покупця». /reports покаже, хто з точок уже надіслав звіт за минулий місяць. /new почне розмову спочатку, /backup надішле резервну копію бази.`;
 
 // Button "✅ Сплачено: …" pressed. Only allowed people; the payment is written only now.
 export async function processCallback(cq, deps = {}) {
@@ -149,6 +168,8 @@ export async function processCallback(cq, deps = {}) {
   const who = [cq.from.first_name, cq.from.last_name].filter(Boolean).join(" ") || cq.from.username || "";
   const ex = /^(exp|expx):(.+)$/.exec(String(cq.data || ""));
   if (ex) return processExpenseButton(cq, ex[1] === "exp" ? "save" : "cancel", ex[2], who, answer, deps);
+  const bu = /^(buy|buyx):(.+)$/.exec(String(cq.data || ""));
+  if (bu) return processBuyerButton(cq, bu[1] === "buy" ? "save" : "cancel", bu[2], who, answer, deps);
   const m = /^pay:(.+)$/.exec(String(cq.data || ""));
   if (!m) { await answer("Ця кнопка вже не працює"); return; }
   const r = await (deps.markPaid || markPaid)(m[1], { who });
@@ -178,6 +199,24 @@ async function processExpenseButton(cq, action, draftId, who, answer, deps) {
   if (r.cancelled) { await answer("Скасовано"); if (chatId) await send(chatId, "Добре, витрати не збережено."); return; }
   await answer("Збережено ✅");
   if (chatId) await send(chatId, `✅ Збережено витрат: ${r.count} на ${uah(r.total)}. У додатку: Продажі → OPEX (з'являться після оновлення даних).`);
+}
+
+const DEAL = { consignment: "під реалізацію", prepay: "передоплата" };
+async function processBuyerButton(cq, action, draftId, who, answer, deps) {
+  const chatId = cq.message && cq.message.chat && cq.message.chat.id;
+  const r = await (deps.resolveBuyerDraft || resolveBuyerDraft)(draftId, action, { who, chatId });
+  const call = deps.tg || tg;
+  if (chatId && cq.message.message_id && (r.ok || r.reason !== "not_found")) await call("editMessageReplyMarkup", { chat_id: chatId, message_id: cq.message.message_id, reply_markup: { inline_keyboard: [] } });
+  const send = deps.sendText || sendText;
+  if (!r.ok) {
+    if (r.reason === "exists") { await answer("Такий покупець уже є"); if (chatId) await send(chatId, `Покупець «${r.name}» уже є в додатку, нового не додав. Якщо це інший заклад, напишіть мені про це.`); return; }
+    await answer({ saved: "Цього покупця вже додано", cancelled: "Цю чернетку скасовано", expired: "Чернетка застаріла, напишіть ще раз" }[r.reason] || "Чернетку не знайдено");
+    return;
+  }
+  if (r.cancelled) { await answer("Скасовано"); if (chatId) await send(chatId, "Добре, покупця не додано."); return; }
+  await answer("Додано ✅");
+  const b = r.buyer;
+  if (chatId) await send(chatId, `✅ Додано покупця «${b.retailName || b.name}» (${DEAL[b.dealType] || b.dealType}). У додатку: Каталог → Покупці (з'явиться після оновлення даних). Тепер можу підготувати для нього накладну, рахунок чи посилання для замовлення.`);
 }
 
 // Photo of a receipt or a screenshot, or an image/PDF sent as a file → content block for Claude.
@@ -218,7 +257,7 @@ export async function processUpdate(update, deps = {}) {
     return;
   }
   const media = mediaOf(msg);
-  const text = String(msg.text || msg.caption || "").trim() || (media ? "Ось витрати (фото чека, скрін нотатки або документ). Розбери всі рядки й підготуй чернетку витрат." : "");
+  const text = String(msg.text || msg.caption || "").trim() || (media ? "Ось файл без підпису. Якщо це витрати (чек, скрін нотатки, документ) — розбери всі рядки й підготуй чернетку витрат. Якщо це реквізити чи контакти закладу — запропонуй нового покупця (умову перепитай). Інакше коротко скажи, що бачиш, і спитай, що зробити." : "");
   if (!text) { await send(chatId, "Я розумію текст, фото (чеки, скріни нотаток) і PDF."); return; }
   if (media && media.size > MAX_FILE) { await send(chatId, "Файл завеликий (більше 5 МБ). Надішліть його як фото або зробіть скрін."); return; }
   const sessionPath = `tg_sessions/${chatId}`;
