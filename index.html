@@ -6088,6 +6088,62 @@ function deleteBuyer(id){
   save();renderBuyersList();renderBuyerSelect();
 }
 
+// ── New buyer from the assistant (in-app chat or Telegram bot) ──
+// The assistant only prepares the record; the person confirms it (button «Додати» in Telegram,
+// «Зберегти» in the buyer form in the app). Same shape as a buyer saved from the form.
+var BUYER_DRAFT_FIELDS={name:"name",full_name:"fullName",receiver:"receiver",retail_name:"retailName",edrpou:"edrpou",iban:"iban",bank:"bank",
+  address:"address",contract:"contract",contact_name:"contactName",phone:"phone",telegram:"telegram",instagram:"instagram",note:"partnerNote"};
+function normalizeBuyerDraft(i){
+  i=i||{};
+  var s=function(v,max){ return String(v==null?"":v).replace(/\s+/g," ").trim().slice(0,max||200); };
+  var b={}, errors=[];
+  Object.keys(BUYER_DRAFT_FIELDS).forEach(function(k){ var v=s(i[k]); if(v) b[BUYER_DRAFT_FIELDS[k]]=v; });
+  if(!b.name) errors.push("Немає назви покупця");
+  if(!DEAL_LABELS[i.deal_type]) errors.push("Не вказано умову: під реалізацію чи передоплата. Перепитай людину.");
+  if(errors.length) return {errors:errors};
+  if(b.iban) b.iban=b.iban.replace(/\s/g,"").toUpperCase();
+  if(b.edrpou) b.edrpou=b.edrpou.replace(/\s/g,"");
+  if(b.telegram&&/^[A-Za-z0-9_]{4,}$/.test(b.telegram)) b.telegram="@"+b.telegram;
+  if(b.instagram&&/^[A-Za-z0-9_.]{2,}$/.test(b.instagram)) b.instagram="@"+b.instagram;
+  var paren=b.name.match(/\(([^)]+)\)/);
+  var out={name:b.name,fullName:b.fullName||b.name,receiver:b.receiver||b.contactName||b.name,
+    edrpou:b.edrpou||null,iban:b.iban||null,bank:b.bank||null,address:b.address||null,contract:b.contract||null,
+    isRetail:true,retailName:b.retailName||(paren?paren[1]:b.name),custom:true,dealType:i.deal_type};
+  ["contactName","phone","telegram","instagram","partnerNote"].forEach(function(f){ if(b[f]) out[f]=b[f]; });
+  var ch=CHANNEL_LABELS[i.channel]?i.channel:(out.telegram?"telegram":out.instagram?"instagram":out.phone?"phone":"");
+  if(ch) out.channel=ch;
+  return {buyer:out,errors:[]};
+}
+// Buyers that already look like this one (same name or same ЄДРПОУ/ІПН).
+function similarBuyers(b){
+  var low=function(x){ return String(x||"").toLowerCase().replace(/[«»"'`’ʼ]/g,"").replace(/\s+/g," ").trim(); };
+  var mine=[b.name,b.retailName,b.fullName].map(low).filter(function(x){return x.length>=3;});
+  var same=[], like=[];
+  buyers.forEach(function(x){
+    if(x.isD2C) return;
+    var theirs=[x.name,x.retailName,x.fullName].map(low).filter(function(n){return n.length>=3;});
+    if((b.edrpou&&x.edrpou&&String(x.edrpou).replace(/\s/g,"")===b.edrpou)||theirs.some(function(n){return mine.indexOf(n)>=0;})) same.push(x);
+    else if(theirs.some(function(n){return mine.some(function(m){return n.indexOf(m)>=0||m.indexOf(n)>=0;});})) like.push(x);
+  });
+  var nm=function(x){return x.retailName||x.name;};
+  return {same:same.map(nm),like:like.map(nm)};
+}
+function buyerDraftText(b){
+  var rows=[["Назва",b.name],["Повна назва",b.fullName!==b.name?b.fullName:""],["Умова",DEAL_LABELS[b.dealType]+" ("+DEAL_PRICE_PCT[b.dealType]+"% від полиці)"],
+    ["Отримувач",b.receiver!==b.name?b.receiver:""],["ЄДРПОУ/ІПН",b.edrpou],["IBAN",b.iban],["Банк",b.bank],["Адреса",b.address],["Договір",b.contract],
+    ["Контакт",b.contactName],["Телефон",b.phone],["Telegram",b.telegram],["Instagram",b.instagram],["Нотатка",b.partnerNote]];
+  return "**Новий покупець**\n"+rows.filter(function(r){return r[1];}).map(function(r){return r[0]+": "+r[1];}).join("\n");
+}
+// In-app assistant: open the buyer form filled in; nothing is saved until «Зберегти».
+function openBuyerDraft(b){
+  switchTab("catalog"); showBuyerForm(null);
+  ["name","fullName","edrpou","iban","bank","address","contract","receiver"].concat(BUYER_PARTNER_FIELDS).forEach(function(f){
+    var el=document.getElementById("nb-"+f); if(el&&b[f]!=null) el.value=b[f];
+  });
+  var rn=document.getElementById("nb-retailname"); if(rn) rn.value=b.retailName||"";
+  addToast("Чернетка покупця «"+b.name+"»","success","Перевірте дані й натисніть «Зберегти»");
+}
+
 // ============================================================
 // SUPPLIERS MANAGE
 // ============================================================
@@ -7831,7 +7887,7 @@ function asstRun(step){
       if(b.type==="tool_use"){
         var out; try{ out=asstRunTool(b.name,b.input||{}); }catch(e){ out={error:String(e&&e.message||e)}; }
         if(out&&out.action) actions.push(out.action);
-        results.push({type:"tool_result",tool_use_id:b.id,content:JSON.stringify(out&&out.action?{proposed:true,button:out.action.label}:out).slice(0,60000)});
+        results.push({type:"tool_result",tool_use_id:b.id,content:JSON.stringify(out&&out.action?{proposed:true,button:out.action.label,warnings:out.action.warnings&&out.action.warnings.length?out.action.warnings:undefined}:out).slice(0,60000)});
       }
     });
     var text=content.filter(function(b){return b.type==="text";}).map(function(b){return b.text;}).join("\n").trim();
@@ -8015,6 +8071,15 @@ var ASST_TOOLS={
     var total=n.items.reduce(function(s,e){return s+e.amount;},0);
     return {action:{label:"🧾 Перевірити й зберегти витрати ("+n.items.length+") · "+fmtUah(total),expenses:n.items,text:expenseDraftText(n.items),skipped:n.errors.length?n.errors:undefined,
       run:function(){ asstClose(); openExpenseDraft(n.items); }}};
+  },
+  propose_buyer:function(i){
+    var n=normalizeBuyerDraft(i); if(!n.buyer) return {error:n.errors.join(" ")};
+    var b=n.buyer, sim=similarBuyers(b);
+    if(sim.same.length&&!i.allow_duplicate) return {error:"Такий покупець уже є: "+sim.same.join(", ")+". Новий не додаю. Якщо це справді інший заклад, перепитай людину й виклич ще раз з allow_duplicate=true.",existing:sim.same};
+    var lead=leads.find(function(l){ return !l.buyerId&&l.stage!=="lost"&&String(l.name||"").toLowerCase().trim()===b.name.toLowerCase(); });
+    return {action:{label:"➕ Новий покупець: "+b.name+" · "+DEAL_LABELS[b.dealType],buyer:b,text:buyerDraftText(b),
+      warnings:[].concat(sim.like.length?["Схожі назви вже є: "+sim.like.join(", ")]:[],lead?["«"+lead.name+"» є у воронці; у додатку можна перевести її в «Партнер»"]:[]),
+      run:function(){ asstClose(); openBuyerDraft(b); }}};
   },
   propose_sales_report:function(){ return {action:{label:"📋 Внести звіт продажів",link:{"do":"report"},run:function(){ asstClose(); openSalesReportModal(); }}}; }
 };

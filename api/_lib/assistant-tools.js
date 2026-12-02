@@ -31,6 +31,20 @@ export const ACTION_TOOLS = [
     amount: { type: "number", description: "Сума в гривнях, > 0" },
     category: { type: "string", enum: ["ads", "content", "events", "services", "rent", "salary", "delivery", "taxes", "packaging", "materials", "other"] },
     note: { type: "string", description: "Коротко, що це (як написала людина), до 200 символів" } }, required: ["date", "amount", "category", "note"], additionalProperties: false } } }, required: ["items"], additionalProperties: false } },
+  { name: "propose_buyer", description: "Запропонувати нового покупця (точку-партнера): заклад, магазин, ФОП чи ТОВ, якому ми відвантажуємо товар. Дані бери лише з того, що людина написала чи надіслала (текст, скрін реквізитів, візитка); нічого не вигадуй. Обов'язкові: назва й умова (під реалізацію чи передоплата); якщо умову не названо — спершу перепитай. Людина бачить картку й підтверджує кнопкою; до цього нічого не зберігається. Виправлення — новий виклик з повними виправленими даними. Не для окремих покупців з сайту чи Shopify: вони не точки.", input_schema: { type: "object", properties: {
+    name: { type: "string", description: "Коротка назва, як її називають (наприклад «Зерно Львів»)" },
+    deal_type: { type: "string", enum: ["consignment", "prepay"], description: "consignment — під реалізацію (70% від полиці), prepay — передоплата (60%)" },
+    full_name: { type: "string", description: "Юридична назва для документів: ФОП Прізвище Ім'я По батькові або ТОВ «…». Якщо невідомо — не передавай" },
+    receiver: { type: "string", description: "ПІБ отримувача в накладній, якщо відомо" },
+    edrpou: { type: "string", description: "ЄДРПОУ або ІПН" },
+    iban: { type: "string" }, bank: { type: "string" },
+    address: { type: "string", description: "Місто й адреса закладу" },
+    contract: { type: "string", description: "Номер і дата договору, якщо є" },
+    contact_name: { type: "string", description: "З ким спілкуємось" },
+    phone: { type: "string" }, telegram: { type: "string" }, instagram: { type: "string" },
+    channel: { type: "string", enum: ["telegram", "viber", "instagram", "phone", "email"], description: "Де пишемо точці, якщо людина сказала" },
+    note: { type: "string", description: "Нотатка про партнера" },
+    allow_duplicate: { type: "boolean", description: "Лише якщо інструмент сказав, що такий покупець уже є, а людина підтвердила, що це інший заклад" } }, required: ["name", "deal_type"], additionalProperties: false } },
   { name: "propose_sales_report", description: "Запропонувати внести звіт продажів точки (файл, фото або текст розпізнає AI у вікні звіту).", input_schema: { type: "object", properties: {}, additionalProperties: false } },
 ];
 
