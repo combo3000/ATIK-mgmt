@@ -2471,6 +2471,7 @@ function initCloud(){
         enableCloudPersistence();
       }
       subscribeToCloudState();
+      setTimeout(function(){ refreshFromServer(true); }, 2500);
     });
   }catch(err){
     console.error('initCloud error:', err);
@@ -2690,7 +2691,11 @@ function applyStateLocally(state){
 function subscribeToCloudState(){
   if(!cloudDb||!cloudUser)return;
   updateCloudStatus("Підключення до спільної бази...");
-  cloudUnsub=getCloudDocRef().onSnapshot({includeMetadataChanges:false}, function(snap){
+  // includeMetadataChanges:true — when the local Firestore cache already holds the
+  // newest document, the switch "from cache" → "confirmed by server" changes no data,
+  // and without metadata events that confirmation never arrives: the app would keep
+  // showing its older copy until someone saved again. Seen revisions are skipped below.
+  cloudUnsub=getCloudDocRef().onSnapshot({includeMetadataChanges:true}, function(snap){
     var md=snap.metadata||{};
     if(md.hasPendingWrites) return;
     if(md.fromCache) return;              // only server truth is ever applied
@@ -2706,6 +2711,21 @@ function subscribeToCloudState(){
     updateCloudStatus("Помилка читання Firestore: "+err.message, true);
     setSyncState("error","⚠️ Немає зв'язку з базою. Натисніть тут.");
   });
+}
+
+// Ask the server directly for the newest state (not the local cache).
+// Runs after login and whenever the app comes back to the screen, so a phone
+// that sat in the background for days shows today's data, not its old copy.
+var _lastServerRefresh=0;
+function refreshFromServer(force){
+  if(!cloudDb||!cloudUser||appLocked||pushing)return;
+  var now=Date.now();
+  if(!force && now-_lastServerRefresh<30000)return;
+  _lastServerRefresh=now;
+  getCloudDocRef().get({source:"server"}).then(function(s){
+    if(!s.exists||pushing)return;
+    processRemote(s.data()||{});
+  }).catch(function(e){ console.warn("server refresh failed:", e&&e.code); });
 }
 
 function processRemote(d){
@@ -2996,6 +3016,7 @@ window.addEventListener("beforeunload", function(e){
 document.addEventListener("visibilitychange", function(){
   if(document.visibilityState==="hidden") flushBeforeExit();
   else if(localDirty) scheduleCloudPush();
+  else refreshFromServer(false);
 });
 window.addEventListener("online", function(){ if(localDirty) pushCloudState(false); });
 
