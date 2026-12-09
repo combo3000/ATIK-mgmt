@@ -1902,6 +1902,8 @@ var PRODUCT_AROMA={
 function aromaName(id){ var a=AROMAS[id]; return a?(a.en+", "+a.uk):id; }
 // Gift boxes: 25 sticks of each of the 4 aromas of a collection (same codes as order.html).
 var GIFTBOX_STICKS_PER_AROMA=25;
+// Glass holder 650 ₴ + box 370 ₴ (Taras, 2026-12-09). A value in «Фіксована собівартість» overrides it.
+var GIFTBOX_EXTRA_COGS=1020;
 var GIFTBOX_AROMAS={
   giftbox_00:["cherry","osmanthus","camphor","sandalwood"],
   giftbox_0F:["honeysandal","agarwood","frankincense","gardentree"],
@@ -8402,7 +8404,7 @@ function calcCogsForProduct(productId) {
       var perKg=(rawStock[rk]&&rawStock[rk].avgCostUah>0)?rawStock[rk].avgCostUah:(matPrices[key]||DEFAULT_MAT_PRICES[key]||0);
       stickCost += GIFTBOX_STICKS_PER_AROMA*perKg/2000;
     });
-    var extra = fixedCogsMap[productId] || 0;
+    var extra = fixedCogsMap[productId] != null ? fixedCogsMap[productId] : GIFTBOX_EXTRA_COGS;
     var tot = stickCost + extra;
     return {totalCost:tot, stickCost:stickCost, tubeCost:0, labelCost:0, materialCost:tot, overheadFixed:extra, miscCost:0};
   }
