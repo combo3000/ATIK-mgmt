@@ -1442,7 +1442,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--moss2);
         <div class="field"><label>Група</label>
           <select id="np-group" onchange="toggleStandCogs()">
             <option value="tube20">Тубус 20шт</option><option value="tube40">Тубус 40шт</option>
-            <option value="refill">Рефіл папір</option><option value="stand">Підставка</option>
+            <option value="refill">Рефіл папір</option><option value="stand">Підставка</option><option value="giftbox">Подарункова коробка</option>
             <option value="other">Інше</option>
           </select>
         </div>
@@ -1815,6 +1815,9 @@ const DEFAULT_PRODUCTS=[
   {id:"ref10_agarwood",    name:"Палички ароматичні Agarwood, Агарове дерево 10шт, Папір",      shelf:300,price:210,unit:"шт.",pack:10,group:"refill"},
   {id:"ref10_frankincense",name:"Палички ароматичні Frankincense, Ладан 10шт, Папір",           shelf:350,price:245,unit:"шт.",pack:10,group:"refill"},
   {id:"ref10_gardentree",  name:"Палички ароматичні Garden Tree, Садове дерево 10шт, Папір",    shelf:300,price:210,unit:"шт.",pack:10,group:"refill"},
+  {id:"giftbox_00", name:"Подарункова коробка (00), 4 аромати по 25 паличок + скляна підставка, All trees I know", shelf:4500,price:2700,unit:"шт.",pack:100,group:"giftbox"},
+  {id:"giftbox_0F", name:"Подарункова коробка (0F), 4 аромати по 25 паличок + скляна підставка, All trees I know", shelf:4500,price:2700,unit:"шт.",pack:100,group:"giftbox"},
+  {id:"giftbox_0W", name:"Подарункова коробка (0W), 4 аромати по 25 паличок + скляна підставка, All trees I know", shelf:4500,price:2700,unit:"шт.",pack:100,group:"giftbox"},
 ];
 
 const DEFAULT_BUYERS=[
@@ -1838,6 +1841,7 @@ const BOM={
   refill:  {sticks:20, tubes:1, labels:1},
   refill10:{sticks:10, tubes:1, labels:1},
   stand:   {sticks:0,  tubes:0, labels:0},
+  giftbox: {sticks:0,  tubes:0, labels:0},  // sticks per aroma: see GIFTBOX_AROMAS
   other:   {sticks:0,  tubes:0, labels:0},
 };
 
@@ -1896,6 +1900,26 @@ var PRODUCT_AROMA={
   ref10_honeysandal:"honeysandal", ref10_agarwood:"agarwood", ref10_frankincense:"frankincense", ref10_gardentree:"gardentree",
 };
 function aromaName(id){ var a=AROMAS[id]; return a?(a.en+", "+a.uk):id; }
+// Gift boxes: 25 sticks of each of the 4 aromas of a collection (same codes as order.html).
+var GIFTBOX_STICKS_PER_AROMA=25;
+var GIFTBOX_AROMAS={
+  giftbox_00:["cherry","osmanthus","camphor","sandalwood"],
+  giftbox_0F:["honeysandal","agarwood","frankincense","gardentree"],
+  giftbox_0W:["blacksandal","musk","temple","hydrangea"]
+};
+// Sticks of each aroma that `qty` units of a product take from raw stock: {aromaId: sticks}.
+function itemAromaSticks(productId,qty){
+  var out={};
+  if(GIFTBOX_AROMAS[productId]){
+    GIFTBOX_AROMAS[productId].forEach(function(a){ out[a]=(out[a]||0)+GIFTBOX_STICKS_PER_AROMA*qty; });
+    return out;
+  }
+  var a=PRODUCT_AROMA[productId]; if(!a) return out;
+  var p=products.find(function(x){return x.id===productId;}), g=bomGroupOf(p);
+  var bom=bomData[g]||DEFAULT_BOM[g]||{};
+  if(bom.sticks) out[a]=bom.sticks*qty;
+  return out;
+}
 function aromaSupplier(aromaId){ return suppliers.find(function(s){return s.aromas&&s.aromas.indexOf(aromaId)>=0;});}
 
 var generated=null, currentJournalItem=null;
@@ -3446,7 +3470,7 @@ function renderFixedCogsSection() {
     {id:"__label__", name:"🏷️ Наліпка (ціна/шт)"},
   ];
   var fixedProducts = products.filter(function(p){
-    return p.group==="stand" || p.group==="other";
+    return p.group==="stand" || p.group==="other" || p.group==="giftbox";
   });
   var allItems = specialItems.concat(fixedProducts.map(function(p){
     return {id:p.id, name:p.name.split(",")[0]};
@@ -3776,11 +3800,12 @@ function buildProductOptions(){
   var r20=products.filter(function(p){return p.group==="refill"&&p.pack===20;});
   var r10=products.filter(function(p){return p.group==="refill"&&p.pack===10;});
   var st=products.filter(function(p){return p.group==="stand";});
+  var gb=products.filter(function(p){return p.group==="giftbox";});
   var cu=products.filter(function(p){return p.custom;});
   return "<option value=\"\">— Оберіть товар —</option>"
     +grp("🌿 Палички тубус 20шт",p20)+grp("🌿 Палички тубус 40шт",p40)
     +grp("📄 Рефіл папір 20шт",r20)+grp("📄 Рефіл папір 10шт",r10)
-    +grp("🪵 Підставки",st)+(cu.length?grp("⭐ Мої товари",cu):"");
+    +grp("🪵 Підставки",st)+grp("🎁 Подарункові коробки",gb)+(cu.length?grp("⭐ Мої товари",cu):"");
 }
 function renderItems(){
   var container=document.getElementById("items-container");
@@ -3930,6 +3955,14 @@ var priceLabel={
       var aromaId=PRODUCT_AROMA[i.productId];
       var sticksNeeded=(bom.sticks||0)*i.qty;
       var tubesNeeded=(bom.tubes||0)*i.qty;
+      if(GIFTBOX_AROMAS[i.productId]){
+        var gs=itemAromaSticks(i.productId,i.qty);
+        Object.keys(gs).forEach(function(a){
+          var k="sticks_"+a;
+          var avail=(rawStock[k]&&rawStock[k].sticks)||Math.round((rawStock[k]&&rawStock[k].qty||0)*2000);
+          if(avail<gs[a]) shortages.push(AROMAS[a].en+": потрібно "+gs[a]+" пал., є "+avail);
+        });
+      }
       if(sticksNeeded>0 && aromaId){
         var k="sticks_"+aromaId;
         var avail=(rawStock[k]&&rawStock[k].sticks)||Math.round((rawStock[k]&&rawStock[k].qty||0)*2000);
@@ -4686,6 +4719,18 @@ function deductRawForItems(invoiceItems, ledger){
     var labelsNeeded=(bom.labels||0)*it.qty;
     var aromaId=PRODUCT_AROMA[it.id];
 
+    if(GIFTBOX_AROMAS[it.id]){
+      var gs=itemAromaSticks(it.id,it.qty);
+      Object.keys(gs).forEach(function(a){
+        var k="sticks_"+a;
+        if(!rawStock[k])rawStock[k]={qty:0,avgCostUah:0,sticks:0,unit:"кг"};
+        var kgD=Math.min(rawStock[k].qty,gs[a]/sticksPerKg);
+        var sD=Math.round(kgD*sticksPerKg);
+        rawStock[k].qty=Math.max(0,rawStock[k].qty-kgD);
+        rawStock[k].sticks=Math.max(0,(rawStock[k].sticks||0)-sD);
+        note(k,kgD,sD);
+      });
+    }
     if(sticksNeeded>0 && aromaId){
       var k="sticks_"+aromaId;
       if(!rawStock[k])rawStock[k]={qty:0,avgCostUah:0,sticks:0,unit:"кг"};
@@ -4863,9 +4908,7 @@ function openAromaModal(aromaId){
   var outgoing=[];
   journal.filter(function(j){return j.docType==="invoice";}).forEach(function(j){
     j.items.forEach(function(it){
-      if(PRODUCT_AROMA[it.id]!==aromaId)return;
-      var pg=products.find(function(x){return x.id===it.id;}),grp=bomGroupOf(pg);
-      var bom=(bomData[grp]||DEFAULT_BOM[grp]||{}),su=(bom.sticks||0)*it.qty;
+      var su=itemAromaSticks(it.id,it.qty)[aromaId]||0;
       if(su>0)outgoing.push({date:j.invoiceDate,doc:"Накладна "+j.invoiceNum,buyer:jBuyerName(j),product:it.name,qty:it.qty,sticks:su});
     });
   });
@@ -6251,7 +6294,7 @@ function migrateSupplierToAroma(){
 function renderProductsList(){
   var metaEl=document.getElementById('catalog-products-meta');
   if(metaEl) metaEl.textContent=products.length+' записів';
-  var gLabel={tube20:"Палички 20шт",tube40:"Палички 40шт",refill:"Рефіл",stand:"Підставка",other:"Інше"};
+  var gLabel={tube20:"Палички 20шт",tube40:"Палички 40шт",refill:"Рефіл",stand:"Підставка",giftbox:"Подарункова коробка",other:"Інше"};
   var el=document.getElementById("products-list");
   if(!products.length){el.innerHTML='<div style="padding:20px;text-align:center;color:var(--ink3);">Немає товарів</div>';return;}
   el.innerHTML='<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;min-width:560px;"><thead><tr style="background:var(--surface2);"><th class="jth">Назва</th><th class="jth">SKU</th><th class="jth">Група</th><th class="jth" style="text-align:right;">Опт</th><th class="jth" style="text-align:right;">Дистр.</th><th class="jth" style="text-align:right;">Полиця</th><th class="jth" style="width:70px;"></th></tr></thead><tbody>'
@@ -7101,10 +7144,8 @@ function rawUsageKg(days){
   journal.forEach(function(j){
     if(j.docType!=="invoice"||String(j.invoiceDate||"")<from) return;
     (j.items||[]).forEach(function(it){
-      var a=PRODUCT_AROMA[it.id]; if(!a) return;
-      var p=products.find(function(x){return x.id===it.id;}), g=bomGroupOf(p);
-      var bom=bomData[g]||DEFAULT_BOM[g]||{};
-      use[a]=(use[a]||0)+(bom.sticks||0)*(it.qty||0)/2000;
+      var st=itemAromaSticks(it.id,it.qty||0);
+      Object.keys(st).forEach(function(a){ use[a]=(use[a]||0)+st[a]/2000; });
     });
   });
   return use;
@@ -7546,6 +7587,7 @@ function qoRenderGrid(){
     { key:'tube20', label:'Палички 20шт',  items: products.filter(function(p){return p.group==='tube20';}) },
     { key:'tube40', label:'Палички 40шт',  items: products.filter(function(p){return p.group==='tube40';}) },
     { key:'stand',  label:'Підставки',     items: products.filter(function(p){return p.group==='stand';}) },
+    { key:'giftbox',label:'Подарункові коробки', items: products.filter(function(p){return p.group==='giftbox';}) },
   ];
 
   var html = '';
@@ -8036,7 +8078,7 @@ var ASST_TOOLS={
       lost:leads.filter(function(l){return l.stage==="lost";}).length};
   },
   list_products:function(i){
-    var KIND={tube40:"тубус 40 шт",tube20:"тубус 20 шт",stand:"підставка"};
+    var KIND={tube40:"тубус 40 шт",tube20:"тубус 20 шт",stand:"підставка",giftbox:"подарункова коробка"};
     var kind=function(p){ return p.group==="refill"?"папір "+(p.pack||"")+" шт":(KIND[p.group]||p.group||""); };
     var q=String(i.query||"").toLowerCase().trim();
     var list=products.filter(function(p){ return !q||(String(p.name||"")+" "+p.id+" "+kind(p)).toLowerCase().indexOf(q)>=0; });
@@ -8275,6 +8317,7 @@ var DEFAULT_BOM = {
   refill:  { sticks:20, tubes:1, labels:1 },
   refill10:{ sticks:10, tubes:1, labels:1 },
   stand:   { sticks:0,  tubes:0, labels:0 },
+  giftbox: { sticks:0,  tubes:0, labels:0 },
   other:   { sticks:0,  tubes:0, labels:0 },
 };
 
@@ -8351,6 +8394,18 @@ function calcCogsForProduct(productId) {
   var p = products.find(function(x){return x.id===productId;});
   if(!p) return {totalCost:0, stickCost:0, tubeCost:0, labelCost:0, materialCost:0, overheadFixed:0, miscCost:0};
   var group = p.group || "other";
+  // Подарункова коробка: палички (по 25 кожного аромату) + підставка й коробка з «Фіксованої собівартості»
+  if(GIFTBOX_AROMAS[productId]) {
+    var stickCost = 0;
+    GIFTBOX_AROMAS[productId].forEach(function(a){
+      var rk="sticks_"+a, key="aroma_"+a;
+      var perKg=(rawStock[rk]&&rawStock[rk].avgCostUah>0)?rawStock[rk].avgCostUah:(matPrices[key]||DEFAULT_MAT_PRICES[key]||0);
+      stickCost += GIFTBOX_STICKS_PER_AROMA*perKg/2000;
+    });
+    var extra = fixedCogsMap[productId] || 0;
+    var tot = stickCost + extra;
+    return {totalCost:tot, stickCost:stickCost, tubeCost:0, labelCost:0, materialCost:tot, overheadFixed:extra, miscCost:0};
+  }
   // Товари з фіксованою собівартістю (підставки, інші)
   if(group === "stand" || group === "other") {
     var fixed = fixedCogsMap[productId];
