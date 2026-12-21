@@ -5,7 +5,8 @@
 import { SignJWT, importPKCS8 } from "jose";
 import { httpError } from "./http.js";
 
-let cached = null; // { token, exp, projectId }
+const DATASTORE = "https://www.googleapis.com/auth/datastore";
+const cached = {}; // scope → { token, exp, projectId }
 
 export function serviceAccount() {
   const raw = process.env.FIREBASE_SERVICE_ACCOUNT;
@@ -16,12 +17,12 @@ export function serviceAccount() {
   return { ...sa, private_key: String(sa.private_key).replace(/\\n/g, "\n") };
 }
 
-async function accessToken() {
-  if (cached && cached.exp > Date.now() + 60000) return cached;
+export async function accessToken(scope = DATASTORE) {
+  if (cached[scope] && cached[scope].exp > Date.now() + 60000) return cached[scope];
   const sa = serviceAccount();
   const key = await importPKCS8(sa.private_key, "RS256");
   const now = Math.floor(Date.now() / 1000);
-  const assertion = await new SignJWT({ scope: "https://www.googleapis.com/auth/datastore" })
+  const assertion = await new SignJWT({ scope })
     .setProtectedHeader({ alg: "RS256", typ: "JWT", kid: sa.private_key_id })
     .setIssuer(sa.client_email).setSubject(sa.client_email)
     .setAudience("https://oauth2.googleapis.com/token")
@@ -34,8 +35,8 @@ async function accessToken() {
   });
   const j = await r.json().catch(() => ({}));
   if (!r.ok || !j.access_token) throw httpError(502, "Не вдалося увійти в Firebase сервісним ключем");
-  cached = { token: j.access_token, exp: Date.now() + (j.expires_in || 3600) * 1000, projectId: sa.project_id || process.env.FIREBASE_PROJECT_ID || "atik-16335" };
-  return cached;
+  cached[scope] = { token: j.access_token, exp: Date.now() + (j.expires_in || 3600) * 1000, projectId: sa.project_id || process.env.FIREBASE_PROJECT_ID || "atik-16335" };
+  return cached[scope];
 }
 
 // Firestore typed value → plain JS

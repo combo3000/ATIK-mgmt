@@ -65,10 +65,39 @@ export function createAppRuntime(state, { orders = [] } = {}) {
       return JSON.parse(out || "null");
     },
     weeklyData() { return JSON.parse(vm.runInContext("JSON.stringify(buildWeeklyData())", ctx)); },
+    // Totals for the iPhone widget: the same goal and sales numbers as the goal card in the app.
+    widgetData() { return JSON.parse(vm.runInContext("(" + widgetData.toString() + ")()", ctx)); },
     today() { return vm.runInContext("todayISO()", ctx); },
     expenseCats() { return JSON.parse(vm.runInContext("JSON.stringify(EXPENSE_CATS)", ctx)); },
     reportReminders(month) { ctx.__month = month || null; return JSON.parse(vm.runInContext("JSON.stringify(reportReminderData(__month))", ctx)); },
   };
+}
+
+// Runs inside the app's context (journal, ordersData and the goal functions come from index.html).
+/* global journal, ordersData, salesGoalProgress, goalPeriodRange, todayISO */
+function widgetData() {
+  const pr = salesGoalProgress(), today = todayISO();
+  const day = (iso) => new Date(iso + "T12:00:00");
+  const iso = (d) => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  // Sales = totals of накладні by document date, [from, to)
+  const sales = (from, to) => Math.round(journal.reduce((s, j) => s + (j.docType === "invoice" && j.invoiceDate >= from && j.invoiceDate < to ? j.total || 0 : 0), 0));
+  const before = day(pr.range.from); before.setDate(0);
+  const prev = goalPeriodRange(pr.goal.period, before);
+  // The same day of the previous period (31 March → end of February)
+  const months = { month: 1, quarter: 3, year: 12 }[pr.goal.period] || 1;
+  const t = day(today), last = new Date(t.getFullYear(), t.getMonth() - months + 1, 0, 12);
+  const same = new Date(last.getFullYear(), last.getMonth(), Math.min(t.getDate(), last.getDate()), 12);
+  const next = new Date(same); next.setDate(next.getDate() + 1);
+  const byMonth = [];
+  for (let i = 5; i >= 0; i--) {
+    const a = new Date(t.getFullYear(), t.getMonth() - i, 1, 12), b = new Date(t.getFullYear(), t.getMonth() - i + 1, 1, 12);
+    byMonth.push({ month: iso(a).slice(0, 7), sales: sales(iso(a), iso(b)) });
+  }
+  return JSON.stringify({
+    period: pr.goal.period, from: pr.range.from, to: pr.range.to, goal: Math.round(pr.goal.amount || 0), sales: pr.done,
+    prevSales: sales(prev.from, prev.to), prevSameDay: sales(prev.from, iso(next)), sameDay: iso(same),
+    newOrders: ordersData.filter((o) => o.status === "new").length, byMonth,
+  });
 }
 
 // Link that opens the app with a proposal ready (the app reads ?do=… on start; nothing is saved by it).
