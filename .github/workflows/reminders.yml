@@ -11,3 +11,7 @@ jobs:
     timeout-minutes: 2
     steps:
       - run: curl -fsS --max-time 60 https://atik-mgmt.vercel.app/api/telegram-due
+      # Totals for the iPhone widget. Runs even if the reminders failed, and never fails the job itself.
+      - if: always()
+        continue-on-error: true
+        run: curl -fsS --max-time 60 https://atik-mgmt.vercel.app/api/widget-sheet

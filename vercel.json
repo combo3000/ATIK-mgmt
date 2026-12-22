@@ -11,6 +11,9 @@
     },
     "api/telegram-reminders.js": {
       "includeFiles": "index.html"
+    },
+    "api/widget-sheet.js": {
+      "includeFiles": "index.html"
     }
   },
   "crons": [
